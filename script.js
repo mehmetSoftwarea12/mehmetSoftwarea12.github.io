@@ -72,5 +72,5 @@ discordCopy?.addEventListener("click", async () => {
     document.execCommand("copy");
     temp.remove();
   }
-  showToast("Discord kullanıcı adı kopyalandı!");
+  showToast("Discord username copied!");
 });
