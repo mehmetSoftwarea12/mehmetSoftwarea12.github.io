@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Mehmet'in kişisel geliştirici portföyü.">
+  <title>Mehmet — Developer Portfolio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
+</head>
+<body>
+  <div class="bg-glow glow-one"></div>
+  <div class="bg-glow glow-two"></div>
+
+  <header class="navbar">
+    <a class="brand" href="#anasayfa" aria-label="Ana sayfa">
+      <span class="brand-icon">&lt;/&gt;</span>
+      <span>Mehmet</span>
+    </a>
+
+    <nav class="nav-links" id="navLinks">
+      <a class="active" href="#anasayfa">Ana Sayfa</a>
+      <a href="#hakkimda">Hakkımda</a>
+      <a href="#projeler">Projeler</a>
+      <a href="#yetenekler">Yetenekler</a>
+      <a href="#iletisim">İletişim</a>
+    </nav>
+
+    <button class="theme-toggle" id="themeToggle" type="button" aria-label="Temayı değiştir">
+      <span>☾</span><span class="toggle-dot"></span>
+    </button>
+    <button class="menu-button" id="menuButton" type="button" aria-label="Menüyü aç">☰</button>
+  </header>
+
+  <main>
+    <section class="hero section" id="anasayfa">
+      <div class="hero-copy reveal">
+        <p class="eyebrow">KİŞİSEL PORTFÖY</p>
+        <h1>Merhaba, ben<br><span>Mehmet</span><span class="cursor">|</span></h1>
+        <p class="hero-subtitle">Kod yazmayı, üretmeyi ve öğrenmeyi seven bir geliştirici.</p>
+        <p class="hero-text">
+          Küçük fikirleri büyük projelere dönüştürmek, oyunlar, uygulamalar
+          ve web siteleriyle hayatı kolaylaştırmak için buradayım.
+        </p>
+        <div class="hero-actions">
+          <a class="button primary" href="#projeler">🚀 Projelerimi İncele <span>→</span></a>
+          <a class="button secondary" href="#iletisim">✉ İletişime Geç</a>
+        </div>
+      </div>
+
+      <div class="hero-visual reveal">
+        <div class="image-frame">
+          <img src="assets/coding-setup.png" alt="Gece çalışan bir geliştiricinin kodlama setup'ı">
+          <div class="image-shade"></div>
+          <div class="floating-badge badge-python">🐍 <span>Python</span></div>
+          <div class="floating-badge badge-code">&lt;/&gt; <span>Clean Code</span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="cards-grid section">
+      <article class="glass-card about-card reveal" id="hakkimda">
+        <div class="card-heading"><span class="icon">♙</span><h2>Hakkımda</h2></div>
+        <p>
+          Meraklı, üreten ve sürekli kendini geliştirmeyi seven biriyim.
+          Yazılım, teknoloji ve oyunlar benim en büyük tutkum.
+          Boş zamanlarımda kod yazar, müzik dinler, Minecraft oynar ve yeni şeyler keşfederim.
+        </p>
+        <p class="signature">Kod, hayal gücünü gerçeğe dönüştürür. ♡</p>
+      </article>
+
+      <article class="glass-card skills-card reveal" id="yetenekler">
+        <div class="card-heading"><span class="icon">ϟ</span><h2>Yeteneklerim</h2></div>
+        <div class="skill-tags">
+          <span>🐍 Python</span><span>🟨 JavaScript</span><span>🌐 HTML / CSS</span>
+          <span>◈ C#</span><span>◉ Git / GitHub</span><span>⊕ Tkinter</span>
+          <span>💡 Problem Çözme</span><span>🎨 UI/UX</span>
+        </div>
+        <div class="learning-box">
+          <span class="learning-icon">▥</span>
+          <p>Sürekli öğreniyorum, her gün biraz daha<br>ileriye gidiyorum.</p>
+        </div>
+      </article>
+
+      <article class="glass-card projects-card reveal" id="projeler">
+        <div class="card-heading">
+          <span class="icon">▱</span><h2>Öne Çıkan Projeler</h2>
+          <a href="#iletisim">Tümünü Gör →</a>
+        </div>
+
+        <div class="project-list">
+          <article class="project">
+            <div class="project-icon">◈</div>
+            <div class="project-info">
+              <h3>NovaBoostFPS</h3>
+              <p>Oyun performansını artıran masaüstü uygulaması.</p>
+              <div class="chips"><span>Python</span><span>Tkinter</span></div>
+            </div>
+            <span class="stars">★ 42</span>
+          </article>
+
+          <article class="project">
+            <div class="project-icon minecraft">▦</div>
+            <div class="project-info">
+              <h3>Minecraft Mod Paketi</h3>
+              <p>Daha akıcı bir Minecraft deneyimi.</p>
+              <div class="chips"><span>Java</span><span>Oyun</span></div>
+            </div>
+            <span class="stars">★ 28</span>
+          </article>
+
+          <article class="project">
+            <div class="project-icon web">◎</div>
+            <div class="project-info">
+              <h3>Kişisel Web Sitesi</h3>
+              <p>Modern ve şık portföy web sitesi.</p>
+              <div class="chips"><span>HTML</span><span>CSS</span><span>JavaScript</span></div>
+            </div>
+            <span class="stars">★ 12</span>
+          </article>
+        </div>
+      </article>
+    </section>
+
+    <section class="contact glass-card section reveal" id="iletisim">
+      <div>
+        <div class="card-heading"><span class="icon">✉</span><h2>Benimle İletişime Geç</h2></div>
+        <p>İş birliği yapmak, proje konuşmak veya sadece selam vermek için yazabilirsin!</p>
+      </div>
+      <div class="socials">
+        <!-- Aşağıdaki # değerlerini kendi profil linklerinle değiştir. -->
+        <a href="#" aria-label="GitHub" target="_blank" rel="noopener"><i class="fa-brands fa-github"></i></a>
+        <a href="#" aria-label="YouTube" target="_blank" rel="noopener"><i class="fa-brands fa-youtube"></i></a>
+        <a href="#" aria-label="Spotify" target="_blank" rel="noopener"><i class="fa-brands fa-spotify"></i></a>
+        <a href="#" aria-label="Discord"><i class="fa-brands fa-discord"></i></a>
+        <a href="#" aria-label="LinkedIn" target="_blank" rel="noopener"><i class="fa-brands fa-linkedin-in"></i></a>
+        <a href="#" aria-label="X" target="_blank" rel="noopener"><i class="fa-brands fa-x-twitter"></i></a>
+      </div>
+      <a class="button primary" href="mailto:mehmetbingol@example.com">Mesaj Gönder →</a>
+    </section>
+  </main>
+
+  <footer>Made with <span>♥</span> by Mehmet</footer>
+  <script src="script.js"></script>
+</body>
+</html>
