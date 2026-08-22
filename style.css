@@ -139,8 +139,9 @@ footer span { color: #d66cff; }
 
 .socials i { font-size: 16px; }
 .socials a { font-size: 16px; }
-.discord-copy { width: 39px; height: 39px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 13px; color: #d7d2ef; background: transparent; font-size: 16px; cursor: pointer; transition: .2s; font-family: inherit; }
+.discord-copy { width: 39px; height: 39px; display: grid; place-items: center; border: 1px solid var(--border); border-radius: 13px; color: #d7d2ef; background: transparent; font-size: 16px; cursor: pointer; transition: .2s; }
 .discord-copy:hover { color: #fff; background: rgba(126,82,255,.18); transform: translateY(-2px); }
+.discord-copy i { font-family: "Font Awesome 6 Brands" !important; }
 
 .toast {
   position: fixed; left: 50%; bottom: 34px; transform: translate(-50%, 12px);
