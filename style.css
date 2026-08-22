@@ -89,7 +89,6 @@ body.light .navbar { background: rgba(255,255,255,.7); }
 .project-list { margin-top: 18px; display: grid; gap: 9px; }
 .project { position: relative; display: flex; gap: 13px; align-items: center; padding: 12px; border: 1px solid rgba(126,82,255,.14); border-radius: 15px; background: rgba(255,255,255,.025); }
 .project-icon { width: 46px; height: 46px; flex: 0 0 46px; display: grid; place-items: center; border-radius: 12px; background: rgba(86,88,255,.12); color: #7581ff; font-size: 25px; }
-.project-icon.minecraft { color: #68e86e; }
 .project-icon.web { color: #8d66ff; }
 .project h3 { font-size: 14px; }
 .project p { color: var(--muted); font-size: 11px; margin: 4px 0 7px; }
