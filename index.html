@@ -1,0 +1,1092 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>For Daican - Piksel Hortum & Buket</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: #000000;
+      color: #f8e1eb;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .stage {
+      position: relative;
+      width: min(94vw, 580px);
+      aspect-ratio: 680 / 816;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    canvas {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      border-radius: 14px;
+    }
+
+    #glCanvas {
+      z-index: 1;
+      cursor: crosshair;
+    }
+
+    #glowCanvas {
+      z-index: 2;
+      pointer-events: none;
+      filter: blur(11px) saturate(1.25);
+      opacity: 0.42;
+      mix-blend-mode: screen;
+    }
+
+    .controls {
+      margin-top: 14px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: center;
+      z-index: 3;
+    }
+
+    button {
+      background: rgba(255, 175, 210, 0.1);
+      border: 1px solid rgba(255, 175, 210, 0.34);
+      color: #ffe3ef;
+      padding: 8px 17px;
+      border-radius: 999px;
+      font-size: 13px;
+      cursor: pointer;
+      transition: all 0.22s ease;
+      backdrop-filter: blur(8px);
+    }
+
+    button:hover {
+      background: rgba(255, 175, 210, 0.25);
+      border-color: rgba(255, 210, 230, 0.78);
+      transform: translateY(-1px);
+    }
+
+    .hint {
+      font-size: 12px;
+      color: rgba(255, 220, 235, 0.52);
+      margin-top: 8px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="stage">
+    <canvas id="glCanvas"></canvas>
+    <canvas id="glowCanvas" width="170" height="204"></canvas>
+  </div>
+
+  <div class="controls">
+    <button id="replayBtn">Baştan İzle</button>
+    <button id="windBtn">Rüzgar Estir</button>
+    <button id="toggleBtn">Hortum / Buket</button>
+  </div>
+  <div class="hint">İmleci buket üzerinde gezdirerek toz akışı oluşturabilirsiniz.</div>
+
+  <script>
+    (() => {
+      const glCanvas = document.getElementById("glCanvas");
+      const glowCanvas = document.getElementById("glowCanvas");
+      const glowCtx = glowCanvas.getContext("2d");
+
+      const W = 680;
+      const H = 816;
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      glCanvas.width = W * dpr;
+      glCanvas.height = H * dpr;
+
+      const gl = glCanvas.getContext("webgl", {
+        alpha: false,
+        antialias: true,
+        preserveDrawingBuffer: true
+      });
+
+      if (!gl) {
+        alert("Tarayıcınız WebGL desteklemiyor.");
+        return;
+      }
+
+      // Piksel koordinatını WebGL NDC (-1..+1) uzayına çevir
+      const toNdcX = (x) => (x / W) * 2.0 - 1.0;
+      const toNdcY = (y) => 1.0 - (y / H) * 2.0;
+
+      // =========================================================
+      // 1. WEBGL SHADER PROGRAMI (PÜRÜZSÜZ 3B HORTUM & TOZ FİZİĞİ)
+      // =========================================================
+      const vsSource = `
+        precision highp float;
+
+        attribute vec2 a_home;      // Hedef konum (NDC)
+        attribute vec2 a_intro;     // Yazı için başlangıç orta konum (NDC)
+        attribute vec3 a_color;     // RGB (0..1)
+        attribute vec4 a_seed;      // x: açı0, y: yarıçap, z: gecikme, w: faz
+        attribute float a_type;     // 0: buket, 1: yazı, 2: kalp, 3: kelebek, 4: ortam yıldızı
+
+        uniform float u_time;
+        uniform float u_dpr;
+        uniform float u_disperse;   // 0: buket, 1: hortumda dağılmış
+        uniform float u_wind;       // Rüzgar darbesi
+        uniform vec2  u_mouse;      // İmleç (NDC)
+        uniform float u_mouseAmt;   // İmleç aktiflik (0..1)
+
+        varying vec3 v_color;
+        varying float v_alpha;
+        varying float v_settled;
+
+        float easeOutQuint(float x) {
+          return 1.0 - pow(1.0 - clamp(x, 0.0, 1.0), 4.0);
+        }
+
+        float easeInOutCubic(float x) {
+          x = clamp(x, 0.0, 1.0);
+          return x < 0.5 ? 4.0 * x * x * x : 1.0 - pow(-2.0 * x + 2.0, 3.0) / 2.0;
+        }
+
+        void main() {
+          vec2 pos = a_home;
+          vec3 col = a_color;
+          float alpha = 1.0;
+          float settled = 1.0;
+          float pSize = 2.15;
+
+          // -----------------------------------------------------
+          // TİP 4: ORTAM YILDIZ TOZLARI
+          // -----------------------------------------------------
+          if (a_type > 3.5) {
+            float driftY = mod(a_home.y + u_time * (0.018 + a_seed.y * 0.025) + 1.1, 2.2) - 1.1;
+            float driftX = a_home.x + sin(u_time * 0.45 + a_seed.w) * 0.04;
+            pos = vec2(driftX, driftY);
+            float tw = 0.25 + 0.75 * max(0.0, sin(u_time * 1.8 + a_seed.w * 3.0));
+            alpha = tw * 0.85;
+            settled = 0.0;
+            pSize = 1.5 + a_seed.y * 1.4;
+          }
+
+          // -----------------------------------------------------
+          // TİP 1: "For Daican" YAZISI
+          // -----------------------------------------------------
+          else if (a_type > 0.5 && a_type < 1.5) {
+            // 0..1.4 sn arası orta ekranda toplanır
+            float enterP = easeOutQuint((u_time - a_seed.z * 0.35) / 1.35);
+            // 2.2..3.5 sn arası orta üste çıkar
+            float riseP = easeInOutCubic((u_time - 2.2) / 1.25);
+
+            vec2 swirlStart = a_intro + vec2(cos(a_seed.x), sin(a_seed.x)) * (0.35 + a_seed.y * 0.45) * (1.0 - enterP);
+            vec2 target = mix(swirlStart, a_home, riseP);
+            vec2 current = mix(swirlStart, target, enterP);
+
+            // Hafif süzülme
+            current.y += sin(u_time * 2.1 + a_seed.w) * 0.0022;
+            current.x += u_wind * 0.03 * sin(a_seed.w + u_time * 4.0);
+
+            pos = current;
+            alpha = smoothstep(0.0, 0.35, enterP) * (0.86 + 0.14 * sin(u_time * 3.2 + a_seed.w));
+            settled = mix(0.2, 1.0, enterP);
+            pSize = 1.95 + (1.0 - enterP) * 1.2;
+          }
+
+          // -----------------------------------------------------
+          // TİP 2: HARF BOYUTUNDA PİKSEL KALP
+          // -----------------------------------------------------
+          else if (a_type > 1.5 && a_type < 2.5) {
+            // 2.55 sn'de sağdan yumuşakça yanına gelir
+            float hp = easeOutQuint((u_time - 2.55 - a_seed.z * 0.25) / 1.0);
+            vec2 heartCenter = a_intro; // kalp merkezi a_intro içinde saklı
+
+            // Kalp atışı (yumuşak nabız)
+            float beat = 1.0 + 0.075 * pow(max(0.0, sin(u_time * 3.2)), 6.0) * hp;
+            vec2 localOffset = (a_home - heartCenter) * beat;
+
+            vec2 startPos = heartCenter + localOffset + vec2(0.28, -0.05 + sin(a_seed.x) * 0.08);
+            pos = mix(startPos, heartCenter + localOffset, hp);
+
+            alpha = smoothstep(0.0, 0.4, hp) * (0.88 + 0.15 * sin(u_time * 4.0 + a_seed.w));
+            settled = hp;
+            pSize = 2.1;
+          }
+
+          // -----------------------------------------------------
+          // TİP 3: SOL ÜSTTEN UÇARAK GELEN MAVİ KELEBEK
+          // -----------------------------------------------------
+          else if (a_type > 2.5 && a_type < 3.5) {
+            float flyStart = 4.6 + a_seed.z * 0.55; // kanat arkasında hafif toz izi gecikmesi
+            float fp = easeInOutCubic((u_time - flyStart) / 2.9);
+
+            // Sol üst köşeden kavisli uçuş yolu (2. görseldeki mavi iz gibi)
+            vec2 p0 = vec2(-1.15, 0.92);
+            vec2 p1 = vec2(-0.55, 0.35 + sin(a_seed.w) * 0.04);
+            vec2 p2 = a_home;
+
+            float inv = 1.0 - fp;
+            vec2 trailPos = inv * inv * p0 + 2.0 * inv * fp * p1 + fp * fp * p2;
+
+            // Uçuş sırasında hafif toz dağılımı, konunca netleşme
+            trailPos += vec2(cos(a_seed.x + u_time * 3.0), sin(a_seed.x + u_time * 3.0)) * (1.0 - fp) * 0.045;
+
+            // Konduktan sonra hafif kanat çırpma
+            float wingDist = a_home.x - a_intro.x;
+            float flap = sin(u_time * 8.0) * 0.14 * fp;
+            trailPos.x -= wingDist * abs(flap) * 0.6;
+            trailPos.y += abs(wingDist) * flap * 0.45;
+
+            // Dağıtma modunda
+            if (u_disperse > 0.001) {
+              float dAng = a_seed.x + u_time * 1.4;
+              trailPos += vec2(cos(dAng), sin(dAng)) * u_disperse * 0.45;
+            }
+
+            pos = trailPos;
+            alpha = smoothstep(0.0, 0.12, fp) * (0.9 + 0.2 * sin(u_time * 6.0 + a_seed.w));
+            settled = smoothstep(0.65, 1.0, fp);
+            pSize = 2.05 + (1.0 - fp) * 1.3;
+          }
+
+          // -----------------------------------------------------
+          // TİP 0: MİLYONLARCA KÜÇÜK PİKSELDEN HORTUM -> BUKET
+          // -----------------------------------------------------
+          else {
+            // 2.7 sn'de dışarıdan hortum başlar, ~7.6 sn'de buket tamamlanır
+            float localP = clamp((u_time - 2.7 - a_seed.z * 1.15) / 3.9, 0.0, 1.0);
+            float ease = easeOutQuint(localP);
+            float rem = max(1.0 - ease, u_disperse);
+
+            // Hortum hunisi: üstte geniş, altta daralan 3B sarmal
+            vec2 vortexOrigin = vec2(0.0, -0.10);
+            vec2 basePos = mix(a_home, vortexOrigin, pow(rem, 0.8));
+
+            float heightNorm = clamp((a_home.y + 0.92) * 0.58, 0.0, 1.0);
+            float funnelFlare = 0.48 + 0.92 * heightNorm;
+            float spinR = (0.32 + a_seed.y * 1.25) * funnelFlare * pow(rem, 1.18);
+
+            // Hortum dönüş açısı (birkaç tam tur dönerek merkeze daralır)
+            float spinDir = 1.0;
+            float theta = a_seed.x + spinDir * (rem * (14.5 + (1.0 - a_seed.y) * 9.0) + u_time * 0.85 * rem);
+
+            float x3d = cos(theta) * spinR;
+            float z3d = sin(theta) * spinR;
+            float persp = 1.55 / (1.55 - z3d * 0.42);
+
+            vec2 vortexOffset = vec2(
+              x3d,
+              z3d * 0.16 + sin(theta * 2.0 + a_seed.w) * 0.045 * rem
+            ) * persp;
+
+            pos = basePos + vortexOffset;
+
+            // Buket oturduktan sonra yumuşak rüzgar salınımı
+            float calm = 1.0 - rem;
+            float sway = sin(u_time * 1.25 + a_home.y * 2.5) * 0.0045 * max(0.0, a_home.y + 0.85);
+            pos.x += sway * calm;
+
+            // Rüzgar butonu darbesi
+            pos.x += u_wind * (0.06 + a_seed.y * 0.14) * calm;
+            pos.y += u_wind * sin(a_seed.w + u_time * 5.0) * 0.04 * calm;
+
+            // İmleç etkileşimi (pürüzsüz itme ve girdap)
+            if (u_mouseAmt > 0.01 && calm > 0.4) {
+              vec2 diff = pos - u_mouse;
+              float dist = length(diff);
+              float mRad = 0.23;
+              if (dist < mRad && dist > 0.001) {
+                float force = pow(1.0 - dist / mRad, 2.0) * 0.13 * u_mouseAmt * calm;
+                vec2 dir = diff / dist;
+                vec2 tangent = vec2(-dir.y, dir.x);
+                pos += (dir * 0.75 + tangent * 0.65) * force;
+              }
+            }
+
+            // Parıltı ve elmas sim efekti
+            float shimmer = 0.86 + 0.16 * sin(u_time * (2.2 + a_seed.y * 3.5) + a_seed.w);
+            float sparkle = pow(max(0.0, sin(u_time * 2.6 + a_seed.w * 13.7)), 18.0) * 0.42;
+            col = a_color * shimmer + vec3(sparkle);
+
+            // 3B derinliğe göre öndeki hortum pikselleri daha parlak
+            float depthFade = mix(1.0, clamp(0.68 + z3d * 0.35, 0.35, 1.15), rem);
+            alpha = smoothstep(0.0, 0.14, localP) * depthFade;
+            settled = calm;
+
+            pSize = mix(1.75 + a_seed.y * 1.1, 2.05, calm) * (1.0 + z3d * 0.18 * rem);
+          }
+
+          gl_Position = vec4(pos, 0.0, 1.0);
+          gl_PointSize = pSize * u_dpr;
+          v_color = col;
+          v_alpha = clamp(alpha, 0.0, 1.0);
+          v_settled = settled;
+        }
+      `;
+
+      const fsSource = `
+        precision highp float;
+        varying vec3 v_color;
+        varying float v_alpha;
+        varying float v_settled;
+
+        void main() {
+          vec2 uv = gl_PointCoord - 0.5;
+          float d = length(uv);
+
+          // Hareket halindeyken yumuşak toz küreciği, yerleşince net mikro-piksel
+          float orb = smoothstep(0.5, 0.08, d);
+          float sq = smoothstep(0.5, 0.28, max(abs(uv.x), abs(uv.y)));
+          float mask = mix(orb, sq, v_settled);
+
+          float a = mask * v_alpha;
+          if (a < 0.02) discard;
+
+          gl_FragColor = vec4(v_color, a);
+        }
+      `;
+
+      function compileShader(type, src) {
+        const sh = gl.createShader(type);
+        gl.shaderSource(sh, src);
+        gl.compileShader(sh);
+        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+          console.error(gl.getShaderInfoLog(sh));
+        }
+        return sh;
+      }
+
+      const program = gl.createProgram();
+      gl.attachShader(program, compileShader(gl.VERTEX_SHADER, vsSource));
+      gl.attachShader(program, compileShader(gl.FRAGMENT_SHADER, fsSource));
+      gl.linkProgram(program);
+      gl.useProgram(program);
+
+      // =========================================================
+      // 2. BUKET ŞABLONU (GÖRSELLERE BİREBİR SADIK RESİM)
+      // =========================================================
+      const BW = 440;
+      const BH = 526;
+      const bCanvas = document.createElement("canvas");
+      bCanvas.width = BW;
+      bCanvas.height = BH;
+      const bCtx = bCanvas.getContext("2d");
+
+      let seed = 9173;
+      function rand() {
+        seed = (seed * 16807) % 2147483647;
+        return (seed - 1) / 2147483646;
+      }
+
+      function paintBouquet() {
+        bCtx.clearRect(0, 0, BW, BH);
+
+        // Yardımcı: Yaprak çizimi
+        function drawLeaf(x1, y1, cx, cy, x2, y2, w, bright = false) {
+          bCtx.save();
+          bCtx.beginPath();
+          bCtx.moveTo(x1, y1);
+          bCtx.quadraticCurveTo(cx - w, cy, x2, y2);
+          bCtx.quadraticCurveTo(cx + w, cy, x1, y1);
+          const g = bCtx.createLinearGradient(x1, y1, x2, y2);
+          if (bright) {
+            g.addColorStop(0, "#1c5b3e");
+            g.addColorStop(0.55, "#2f855b");
+            g.addColorStop(1, "#184d33");
+          } else {
+            g.addColorStop(0, "#113826");
+            g.addColorStop(0.55, "#1f5e40");
+            g.addColorStop(1, "#0d2b1d");
+          }
+          bCtx.fillStyle = g;
+          bCtx.fill();
+
+          // Yaprak parıltı/çiğ noktaları
+          bCtx.clip();
+          for (let i = 0; i < 45; i++) {
+            const lx = Math.min(x1, x2) - w + rand() * (Math.abs(x2 - x1) + w * 2);
+            const ly = Math.min(y1, y2) + rand() * Math.abs(y2 - y1);
+            bCtx.fillStyle = rand() > 0.35 ? "rgba(130, 225, 170, 0.35)" : "rgba(235, 255, 245, 0.65)";
+            bCtx.fillRect(lx, ly, 2, 2);
+          }
+          bCtx.restore();
+        }
+
+        // Yardımcı: Zambak çizimi (perspektifli, benekli, sarı boğazlı, turuncu organlı)
+        function drawLily(cx, cy, scale, angleList, tiltY = 0.88) {
+          bCtx.save();
+          bCtx.translate(cx, cy);
+          bCtx.scale(1, tiltY);
+
+          // Taç yaprak gölgeleri (derinlik için)
+          for (let i = 0; i < angleList.length; i++) {
+            const ang = angleList[i];
+            const len = (56 + rand() * 14) * scale;
+            const wid = (19 + rand() * 5) * scale;
+
+            bCtx.save();
+            bCtx.rotate(ang);
+
+            // Alt koyu gölge sınırı
+            bCtx.beginPath();
+            bCtx.moveTo(0, 0);
+            bCtx.bezierCurveTo(len * 0.28, -wid * 1.05, len * 0.72, -wid * 0.9, len * 1.02, 0);
+            bCtx.bezierCurveTo(len * 0.72, wid * 0.9, len * 0.28, wid * 1.05, 0, 0);
+            bCtx.fillStyle = "rgba(48, 12, 28, 0.65)";
+            bCtx.fill();
+
+            // Ana taç yaprak
+            bCtx.beginPath();
+            bCtx.moveTo(0, 0);
+            bCtx.bezierCurveTo(len * 0.3, -wid, len * 0.7, -wid * 0.82, len, 0);
+            bCtx.bezierCurveTo(len * 0.7, wid * 0.82, len * 0.3, wid, 0, 0);
+
+            const grad = bCtx.createLinearGradient(0, 0, len, 0);
+            grad.addColorStop(0.0, "#eef5c8");
+            grad.addColorStop(0.14, "#fff2f7");
+            grad.addColorStop(0.45, "#f78cb8");
+            grad.addColorStop(0.80, "#d9578c");
+            grad.addColorStop(1.0, "#ffdce9");
+            bCtx.fillStyle = grad;
+            bCtx.fill();
+
+            // Beyaz kenar parıltısı
+            bCtx.strokeStyle = "rgba(255, 240, 248, 0.55)";
+            bCtx.lineWidth = 1.6 * scale;
+            bCtx.stroke();
+
+            // Orta koyu pembe damar
+            bCtx.beginPath();
+            bCtx.moveTo(len * 0.08, 0);
+            bCtx.lineTo(len * 0.78, 0);
+            bCtx.strokeStyle = "rgba(195, 32, 95, 0.75)";
+            bCtx.lineWidth = 3.2 * scale;
+            bCtx.stroke();
+
+            // Zambak benekleri
+            for (let d = 0; d < 22; d++) {
+              const dx = len * (0.16 + rand() * 0.52);
+              const dy = (rand() - 0.5) * wid * 0.72;
+              bCtx.fillStyle = rand() > 0.35 ? "rgba(155, 16, 68, 0.88)" : "rgba(255, 245, 250, 0.92)";
+              bCtx.fillRect(dx, dy, 2.2, 2.2);
+            }
+            bCtx.restore();
+          }
+
+          // İç sarı-yeşil boğaz parıltısı
+          const core = bCtx.createRadialGradient(0, 0, 1, 0, 0, 14 * scale);
+          core.addColorStop(0, "rgba(230, 240, 155, 0.95)");
+          core.addColorStop(1, "rgba(255, 180, 210, 0)");
+          bCtx.fillStyle = core;
+          bCtx.beginPath();
+          bCtx.arc(0, 0, 14 * scale, 0, Math.PI * 2);
+          bCtx.fill();
+
+          // Erkek organlar (turuncu başçıklar)
+          for (let s = 0; s < 5; s++) {
+            const sa = angleList[s % angleList.length] + (rand() - 0.5) * 0.35;
+            const slen = (24 + rand() * 18) * scale;
+            const ex = Math.cos(sa) * slen;
+            const ey = Math.sin(sa) * slen - 7 * scale;
+
+            bCtx.beginPath();
+            bCtx.moveTo(0, 0);
+            bCtx.quadraticCurveTo(ex * 0.5, ey - 8 * scale, ex, ey);
+            bCtx.strokeStyle = "#f2f5dc";
+            bCtx.lineWidth = 1.6;
+            bCtx.stroke();
+
+            bCtx.beginPath();
+            bCtx.ellipse(ex, ey, 5.2 * scale, 3.0 * scale, sa + 0.5, 0, Math.PI * 2);
+            bCtx.fillStyle = "#cc5a18";
+            bCtx.fill();
+            bCtx.fillStyle = "#f08d3a";
+            bCtx.fillRect(ex - 2, ey - 1.5, 2.5, 2);
+          }
+
+          bCtx.restore();
+        }
+
+        // Yardımcı: Koyu Bordo Gül / Şakayık
+        function drawPeony(cx, cy, rad) {
+          bCtx.save();
+          bCtx.translate(cx, cy);
+          const bg = bCtx.createRadialGradient(-rad * 0.25, -rad * 0.25, 3, 0, 0, rad);
+          bg.addColorStop(0, "#a83254");
+          bg.addColorStop(0.55, "#6e1832");
+          bg.addColorStop(1, "#330a17");
+          bCtx.fillStyle = bg;
+          bCtx.beginPath();
+          bCtx.arc(0, 0, rad, 0, Math.PI * 2);
+          bCtx.fill();
+
+          for (let i = 0; i < 65; i++) {
+            const a = rand() * Math.PI * 2;
+            const r = Math.sqrt(rand()) * (rad - 3);
+            const px = Math.cos(a) * r;
+            const py = Math.sin(a) * r;
+            bCtx.beginPath();
+            bCtx.arc(px, py, 3 + rand() * 5, 0, Math.PI * 2);
+            bCtx.fillStyle = rand() > 0.45 ? "rgba(175, 55, 90, 0.35)" : "rgba(65, 12, 28, 0.45)";
+            bCtx.fill();
+          }
+          // Işıltı benekleri
+          for (let k = 0; k < 24; k++) {
+            const a = rand() * Math.PI * 2;
+            const r = rand() * rad * 0.8;
+            bCtx.fillStyle = rand() > 0.25 ? "rgba(255, 215, 230, 0.65)" : "rgba(255, 255, 255, 0.9)";
+            bCtx.fillRect(Math.cos(a) * r, Math.sin(a) * r, 2, 2);
+          }
+          bCtx.restore();
+        }
+
+        // Yardımcı: Krem / Altın Ponpon Krizantem
+        function drawPompom(cx, cy, rad) {
+          bCtx.save();
+          const bg = bCtx.createRadialGradient(cx - rad * 0.3, cy - rad * 0.3, 4, cx, cy, rad);
+          bg.addColorStop(0, "#e6d2b0");
+          bg.addColorStop(0.6, "#a88f68");
+          bg.addColorStop(1, "#574630");
+          bCtx.fillStyle = bg;
+          bCtx.beginPath();
+          bCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+          bCtx.fill();
+
+          for (let i = 0; i < 320; i++) {
+            const a = rand() * Math.PI * 2;
+            const d = Math.sqrt(rand()) * (rad - 1.5);
+            const x = cx + Math.cos(a) * d;
+            const y = cy + Math.sin(a) * d;
+            const light = 0.65 - (x - cx) / (rad * 2.5) - (y - cy) / (rad * 2.5);
+            const r = Math.min(255, Math.max(70, Math.floor(168 + light * 75 + (rand() - 0.5) * 32)));
+            const g = Math.min(255, Math.max(55, Math.floor(145 + light * 70 + (rand() - 0.5) * 28)));
+            const b = Math.min(255, Math.max(40, Math.floor(110 + light * 62 + (rand() - 0.5) * 25)));
+            bCtx.fillStyle = `rgb(${r},${g},${b})`;
+            bCtx.fillRect(x, y, 2.4, 2.4);
+          }
+          bCtx.restore();
+        }
+
+        // 1) Çiçek kubbesinin altındaki derin 3B gölge (yaprakları ve kelebeği öne çıkarır)
+        const shadowGrad = bCtx.createRadialGradient(220, 210, 25, 220, 215, 165);
+        shadowGrad.addColorStop(0, "rgba(18, 8, 14, 0.96)");
+        shadowGrad.addColorStop(0.7, "rgba(12, 16, 14, 0.85)");
+        shadowGrad.addColorStop(1, "rgba(0, 0, 0, 0)");
+        bCtx.fillStyle = shadowGrad;
+        bCtx.beginPath();
+        bCtx.ellipse(220, 210, 155, 78, 0, 0, Math.PI * 2);
+        bCtx.fill();
+
+        // 2) Pembe Parıltılı Külah Sargısı (Görsel 2'deki keskin orta kat ve sağ gölge!)
+        const topY = 244;
+        const pinchY = 442;
+        const botY = 508;
+
+        for (let y = topY; y <= botY; y++) {
+          let leftX, rightX;
+          if (y <= pinchY) {
+            const t = (y - topY) / (pinchY - topY);
+            leftX = 76 * (1 - t) + 188 * t;
+            rightX = 368 * (1 - t) + 252 * t;
+          } else {
+            const t = (y - pinchY) / (botY - pinchY);
+            leftX = 188 - 10 * t;
+            rightX = 252 + 10 * t;
+          }
+
+          const creaseX = 216 + (y - topY) * 0.02; // Orta dikey kat çizgisi
+
+          for (let x = Math.floor(leftX); x <= Math.ceil(rightX); x++) {
+            // Üst kenarda dalgalı ve gölgeli kağıt kesimi
+            if (y < topY + 22) {
+              const wave = Math.sin(x * 0.09) * 7 + Math.cos(x * 0.27) * 4 + (rand() - 0.5) * 3;
+              if (y < topY + 10 + wave) continue;
+            }
+
+            // Sol yarı aydınlık pastel pembe, sağ yarı kat çizgisinden sonra koyu gül kurusu
+            const isLeftFace = x < creaseX;
+            const span = isLeftFace ? (creaseX - leftX) : (rightX - creaseX);
+            const rel = isLeftFace ? (creaseX - x) / Math.max(1, span) : (x - creaseX) / Math.max(1, span);
+
+            let baseLight;
+            if (isLeftFace) {
+              // Kat çizgisine yakın parlak şerit + sol kenara doğru hafif gölge
+              baseLight = 0.96 - rel * 0.26 + Math.sin(rel * 5.5) * 0.06;
+            } else {
+              // Kat çizgisinin hemen sağında belirgin gölge düşüşü
+              baseLight = 0.64 - rel * 0.22 + Math.cos(rel * 5.0) * 0.05;
+            }
+
+            // Üst kenar iç gölgesi
+            if (y < topY + 28) baseLight *= 0.85;
+
+            const glitter = rand() > 0.84 ? 62 : (rand() - 0.5) * 44;
+            const r = Math.min(255, Math.max(60, Math.floor(236 * baseLight + glitter)));
+            const g = Math.min(255, Math.max(32, Math.floor(146 * baseLight + glitter * 0.92)));
+            const b = Math.min(255, Math.max(46, Math.floor(176 * baseLight + glitter * 0.95)));
+
+            bCtx.fillStyle = `rgb(${r},${g},${b})`;
+            bCtx.fillRect(x, y, 1, 1);
+          }
+        }
+
+        // 3) Alt Beyaz Saten Kurdele ve Fiyonk
+        bCtx.save();
+        // Kurdele arkası koyu gölge
+        bCtx.strokeStyle = "rgba(32, 12, 22, 0.75)";
+        bCtx.lineWidth = 11;
+        bCtx.beginPath();
+        bCtx.ellipse(174, 448, 22, 12, -0.22, 0, Math.PI * 2);
+        bCtx.ellipse(266, 448, 22, 12, 0.22, 0, Math.PI * 2);
+        bCtx.stroke();
+
+        // Fiyonk halkaları
+        bCtx.strokeStyle = "#f7f2f4";
+        bCtx.lineWidth = 8.5;
+        bCtx.beginPath();
+        bCtx.ellipse(174, 447, 21, 11, -0.22, 0, Math.PI * 2);
+        bCtx.stroke();
+        bCtx.beginPath();
+        bCtx.ellipse(266, 447, 21, 11, 0.22, 0, Math.PI * 2);
+        bCtx.stroke();
+
+        // Fiyonk içi boşluk koyulaştırma
+        bCtx.fillStyle = "#1c0e15";
+        bCtx.beginPath();
+        bCtx.ellipse(173, 447, 13, 5.5, -0.22, 0, Math.PI * 2);
+        bCtx.ellipse(267, 447, 13, 5.5, 0.22, 0, Math.PI * 2);
+        bCtx.fill();
+
+        // Sarkan kurdele uçları
+        bCtx.fillStyle = "#efe7eb";
+        bCtx.beginPath();
+        bCtx.moveTo(208, 456);
+        bCtx.lineTo(192, 514);
+        bCtx.lineTo(208, 514);
+        bCtx.lineTo(219, 464);
+        bCtx.closePath();
+        bCtx.fill();
+
+        bCtx.beginPath();
+        bCtx.moveTo(232, 456);
+        bCtx.lineTo(248, 514);
+        bCtx.lineTo(232, 514);
+        bCtx.lineTo(221, 464);
+        bCtx.closePath();
+        bCtx.fill();
+
+        // Kurdele orta sargı bandı
+        const ribGrad = bCtx.createLinearGradient(184, 434, 256, 468);
+        ribGrad.addColorStop(0, "#cbbcc4");
+        ribGrad.addColorStop(0.5, "#ffffff");
+        ribGrad.addColorStop(1, "#bfaebb");
+        bCtx.fillStyle = ribGrad;
+        bCtx.beginPath();
+        bCtx.roundRect(184, 436, 72, 26, 10);
+        bCtx.fill();
+        bCtx.restore();
+
+        // 4) Sarkan Yeşil Yapraklar (hem sargı üstüne hem aralara)
+        drawLeaf(100, 128, 72, 160, 88, 220, 14, false);
+        drawLeaf(352, 125, 378, 160, 362, 215, 14, false);
+        drawLeaf(162, 200, 178, 252, 216, 294, 10, false);
+        drawLeaf(254, 196, 268, 245, 288, 288, 11, false);
+        drawLeaf(108, 188, 74, 252, 104, 316, 18, true);
+        drawLeaf(348, 185, 382, 248, 362, 314, 18, true);
+
+        // 5) Orta Göbek Çiçekleri (2 Bordo Şakayık + 1 Krem Ponpon)
+        drawPeony(124, 162, 34);
+        drawPeony(170, 180, 31);
+        drawPompom(226, 168, 34);
+
+        // 6) Üst ve Yan Zambak Kubbesi (4 Ana Zambak)
+        drawLily(246, 86, 0.92, [-2.5, -1.7, -0.8, 0.1, 1.0, 2.3], 0.80);
+        drawLily(178, 108, 1.08, [-2.6, -1.85, -1.0, -0.2, 0.9, 1.75, 2.6], 0.90);
+        drawLily(298, 138, 1.04, [-2.1, -1.1, -0.25, 0.55, 1.35, 2.35], 0.90);
+        drawLily(88, 170, 0.88, [1.8, 2.45, 3.05, -2.5, -1.7], 0.94);
+
+        // En tepedeki zambak organları (silüet tacı)
+        bCtx.strokeStyle = "#f2ebd4";
+        bCtx.lineWidth = 1.6;
+        [[205, 62, 188, 32], [220, 58, 224, 24], [234, 62, 252, 34]].forEach(([x1, y1, x2, y2]) => {
+          bCtx.beginPath();
+          bCtx.moveTo(x1, y1);
+          bCtx.lineTo(x2, y2);
+          bCtx.stroke();
+          bCtx.fillStyle = "#cc5a18";
+          bCtx.beginPath();
+          bCtx.ellipse(x2, y2, 6, 3.4, 0.2, 0, Math.PI * 2);
+          bCtx.fill();
+        });
+      }
+
+      paintBouquet();
+
+      // =========================================================
+      // 3. PARÇACIK HAVUZUNUN OLUŞTURULMASI
+      // =========================================================
+      const homeList = [];
+      const introList = [];
+      const colorList = [];
+      const seedList = [];
+      const typeList = [];
+
+      function pushParticle(hx, hy, ix, iy, r, g, b, sA, sR, sD, sW, type) {
+        homeList.push(hx, hy);
+        introList.push(ix, iy);
+        colorList.push(r / 255, g / 255, b / 255);
+        seedList.push(sA, sR, sD, sW);
+        typeList.push(type);
+      }
+
+      // A) BUKET PARÇACIKLARI (~155.000+ MİKRO PİKSEL)
+      const bImg = bCtx.getImageData(0, 0, BW, BH).data;
+      // Buketi W=680, H=816 içinde y = 108 .. 792 aralığına yerleştir
+      const targetH = 682;
+      const targetW = targetH * (BW / BH); // ~570
+      const offX = (W - targetW) * 0.5;
+      const offY = 108;
+
+      for (let y = 0; y < BH; y++) {
+        for (let x = 0; x < BW; x++) {
+          const idx = (y * BW + x) * 4;
+          const a = bImg[idx + 3];
+          if (a < 35) continue;
+
+          const r = bImg[idx];
+          const g = bImg[idx + 1];
+          const b = bImg[idx + 2];
+
+          const cx = offX + (x / BW) * targetW;
+          const cy = offY + (y / BH) * targetH;
+
+          // Yoğun toz-mozaik görünümü için hücre başına 1 veya 2 piksel
+          const count = (r + g + b > 340 && Math.random() > 0.35) ? 2 : 1;
+          for (let k = 0; k < count; k++) {
+            const jx = (Math.random() - 0.5) * 1.65;
+            const jy = (Math.random() - 0.5) * 1.65;
+            pushParticle(
+              toNdcX(cx + jx),
+              toNdcY(cy + jy),
+              0, 0,
+              r, g, b,
+              Math.random() * Math.PI * 2,
+              Math.random(),
+              Math.random(),
+              Math.random() * Math.PI * 2,
+              0.0
+            );
+          }
+        }
+      }
+
+      // B) MAVİ KELEBEK PARÇACIKLARI (AYRI ÇİZİP TİP=3 İLE UÇUR)
+      const bfCanvas = document.createElement("canvas");
+      bfCanvas.width = 80;
+      bfCanvas.height = 80;
+      const bfCtx = bfCanvas.getContext("2d");
+
+      bfCtx.save();
+      bfCtx.translate(40, 40);
+      bfCtx.rotate(-0.28);
+      const drawWing = (sx, sy, rx, ry, rot) => {
+        bfCtx.save();
+        bfCtx.rotate(rot);
+        bfCtx.beginPath();
+        bfCtx.ellipse(sx, sy, rx, ry, 0, 0, Math.PI * 2);
+        const g = bfCtx.createRadialGradient(sx * 0.55, sy, 2, sx, sy, rx);
+        g.addColorStop(0, "#9af2ff");
+        g.addColorStop(0.55, "#198cff");
+        g.addColorStop(1, "#0a3294");
+        bfCtx.fillStyle = g;
+        bfCtx.fill();
+        bfCtx.restore();
+      };
+      drawWing(-13, -8, 16, 11, -0.35);
+      drawWing(-11, 10, 12, 9, 0.35);
+      drawWing(12, -7, 15, 10, 0.35);
+      drawWing(10, 10, 11, 8, -0.35);
+      bfCtx.fillStyle = "#081c4d";
+      bfCtx.fillRect(-2, -13, 4, 26);
+      bfCtx.strokeStyle = "#b0f4ff";
+      bfCtx.lineWidth = 1.4;
+      bfCtx.beginPath();
+      bfCtx.moveTo(0, -12);
+      bfCtx.lineTo(-6, -21);
+      bfCtx.moveTo(0, -12);
+      bfCtx.lineTo(6, -21);
+      bfCtx.stroke();
+      bfCtx.restore();
+
+      const bfLandX = offX + targetW * 0.34;
+      const bfLandY = offY + targetH * 0.445;
+      const bfCenterNdcX = toNdcX(bfLandX);
+      const bfCenterNdcY = toNdcY(bfLandY);
+      const bfImg = bfCtx.getImageData(0, 0, 80, 80).data;
+
+      for (let y = 0; y < 80; y++) {
+        for (let x = 0; x < 80; x++) {
+          const idx = (y * 80 + x) * 4;
+          if (bfImg[idx + 3] < 40) continue;
+          const lx = bfLandX + (x - 40) * 0.78;
+          const ly = bfLandY + (y - 40) * 0.78;
+          for (let k = 0; k < 2; k++) {
+            pushParticle(
+              toNdcX(lx + (Math.random() - 0.5) * 1.1),
+              toNdcY(ly + (Math.random() - 0.5) * 1.1),
+              bfCenterNdcX, bfCenterNdcY,
+              bfImg[idx], bfImg[idx + 1], bfImg[idx + 2],
+              Math.random() * Math.PI * 2,
+              Math.random(),
+              Math.random() * 0.75,
+              Math.random() * Math.PI * 2,
+              3.0
+            );
+          }
+        }
+      }
+
+      // C) "For Daican" YAZISI VE HARF BOYUTUNDA PİKSEL KALP
+      const textLabel = "For Daican";
+      const txCanvas = document.createElement("canvas");
+      txCanvas.width = W;
+      txCanvas.height = 120;
+      const txCtx = txCanvas.getContext("2d");
+      txCtx.font = "bold 46px Georgia, 'Times New Roman', serif";
+      txCtx.textBaseline = "middle";
+      txCtx.textAlign = "left";
+
+      const textW = Math.ceil(txCtx.measureText(textLabel).width);
+      const heartMatrix = [
+        [0, 1, 1, 1, 0, 0, 0, 1, 1, 1, 0],
+        [1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+        [0, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0],
+        [0, 0, 1, 1, 1, 1, 1, 1, 1, 0, 0],
+        [0, 0, 0, 1, 1, 1, 1, 1, 0, 0, 0],
+        [0, 0, 0, 0, 1, 1, 1, 0, 0, 0, 0],
+        [0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0]
+      ];
+      const cellSize = 3; // 33x27 px kalp
+      const heartW = heartMatrix[0].length * cellSize;
+      const heartH = heartMatrix.length * cellSize;
+      const gap = 14;
+
+      const introTextX = (W - textW) * 0.5;
+      const introTextY = H * 0.48;
+
+      const totalHeaderW = textW + gap + heartW;
+      const topTextX = (W - totalHeaderW) * 0.5;
+      const topY = 58;
+      const topHeartX = topTextX + textW + gap;
+      const topHeartY = topY - heartH * 0.5 + 1;
+
+      const tGrad = txCtx.createLinearGradient(0, 20, 0, 95);
+      tGrad.addColorStop(0, "#ffffff");
+      tGrad.addColorStop(0.55, "#ffd6e8");
+      tGrad.addColorStop(1, "#ff99c2");
+      txCtx.fillStyle = tGrad;
+      txCtx.fillText(textLabel, 0, 60);
+
+      const txData = txCtx.getImageData(0, 0, W, 120).data;
+      for (let y = 0; y < 120; y++) {
+        for (let x = 0; x < textW + 4; x++) {
+          const idx = (y * W + x) * 4;
+          const a = txData[idx + 3];
+          if (a < 45) continue;
+          const cnt = a > 170 ? 2 : 1;
+          for (let k = 0; k < cnt; k++) {
+            const jx = (Math.random() - 0.5) * 0.85;
+            const jy = (Math.random() - 0.5) * 0.85;
+            pushParticle(
+              toNdcX(topTextX + x + jx),
+              toNdcY(topY + (y - 60) + jy),
+              toNdcX(introTextX + x + jx),
+              toNdcY(introTextY + (y - 60) + jy),
+              txData[idx], txData[idx + 1], txData[idx + 2],
+              Math.random() * Math.PI * 2,
+              Math.random(),
+              Math.random(),
+              Math.random() * Math.PI * 2,
+              1.0
+            );
+          }
+        }
+      }
+
+      // Piksel kalp tanecikleri
+      const hCenterNdcX = toNdcX(topHeartX + heartW * 0.5);
+      const hCenterNdcY = toNdcY(topHeartY + heartH * 0.5);
+
+      for (let row = 0; row < heartMatrix.length; row++) {
+        for (let col = 0; col < heartMatrix[row].length; col++) {
+          if (!heartMatrix[row][col]) continue;
+          const hi = (row === 1 && col === 2) || (row === 0 && col === 2);
+          const r = 255;
+          const g = hi ? 195 : 52 + Math.floor(Math.random() * 36);
+          const b = hi ? 222 : 112 + Math.floor(Math.random() * 40);
+
+          for (let py = 0; py < cellSize; py++) {
+            for (let px = 0; px < cellSize; px++) {
+              const hx = topHeartX + col * cellSize + px;
+              const hy = topHeartY + row * cellSize + py;
+              for (let d = 0; d < 2; d++) {
+                pushParticle(
+                  toNdcX(hx + (Math.random() - 0.5) * 0.5),
+                  toNdcY(hy + (Math.random() - 0.5) * 0.5),
+                  hCenterNdcX, hCenterNdcY,
+                  r, g, b,
+                  Math.random() * Math.PI * 2,
+                  Math.random(),
+                  Math.random(),
+                  Math.random() * Math.PI * 2,
+                  2.0
+                );
+              }
+            }
+          }
+        }
+      }
+
+      // D) ORTAM YILDIZ TOZLARI
+      for (let i = 0; i < 950; i++) {
+        pushParticle(
+          (Math.random() - 0.5) * 2.0,
+          (Math.random() - 0.5) * 2.0,
+          0, 0,
+          230 + Math.floor(Math.random() * 25),
+          195 + Math.floor(Math.random() * 55),
+          205 + Math.floor(Math.random() * 50),
+          Math.random() * Math.PI * 2,
+          Math.random(),
+          Math.random(),
+          Math.random() * Math.PI * 2,
+          4.0
+        );
+      }
+
+      const TOTAL = typeList.length;
+
+      function createAttribBuffer(arr, name, size) {
+        const buf = gl.createBuffer();
+        gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(arr), gl.STATIC_DRAW);
+        const loc = gl.getAttribLocation(program, name);
+        gl.enableVertexAttribArray(loc);
+        gl.vertexAttribPointer(loc, size, gl.FLOAT, false, 0, 0);
+      }
+
+      createAttribBuffer(homeList, "a_home", 2);
+      createAttribBuffer(introList, "a_intro", 2);
+      createAttribBuffer(colorList, "a_color", 3);
+      createAttribBuffer(seedList, "a_seed", 4);
+      createAttribBuffer(typeList, "a_type", 1);
+
+      const uTime = gl.getUniformLocation(program, "u_time");
+      const uDpr = gl.getUniformLocation(program, "u_dpr");
+      const uDisperse = gl.getUniformLocation(program, "u_disperse");
+      const uWind = gl.getUniformLocation(program, "u_wind");
+      const uMouse = gl.getUniformLocation(program, "u_mouse");
+      const uMouseAmt = gl.getUniformLocation(program, "u_mouseAmt");
+
+      // =========================================================
+      // 4. ANİMASYON DÖNGÜSÜ VE KONTROLLER
+      // =========================================================
+      gl.enable(gl.BLEND);
+      gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.clearColor(0.0, 0.0, 0.0, 1.0);
+
+      let startTime = performance.now();
+      let lastTime = startTime;
+
+      let targetDisperse = 0.0;
+      let smoothDisperse = 0.0;
+      let windImpulse = 0.0;
+
+      let targetMouseX = 0.0;
+      let targetMouseY = 0.0;
+      let smoothMouseX = 0.0;
+      let smoothMouseY = 0.0;
+      let mouseActive = false;
+      let smoothMouseAmt = 0.0;
+
+      function updatePointer(clientX, clientY) {
+        const rect = glCanvas.getBoundingClientRect();
+        targetMouseX = ((clientX - rect.left) / rect.width) * 2.0 - 1.0;
+        targetMouseY = 1.0 - ((clientY - rect.top) / rect.height) * 2.0;
+        mouseActive = true;
+      }
+
+      glCanvas.addEventListener("mousemove", (e) => updatePointer(e.clientX, e.clientY));
+      glCanvas.addEventListener("mouseleave", () => { mouseActive = false; });
+      glCanvas.addEventListener("touchmove", (e) => {
+        if (e.touches[0]) updatePointer(e.touches[0].clientX, e.touches[0].clientY);
+      }, { passive: true });
+      glCanvas.addEventListener("touchend", () => { mouseActive = false; });
+
+      document.getElementById("replayBtn").addEventListener("click", () => {
+        startTime = performance.now();
+        targetDisperse = 0.0;
+        smoothDisperse = 0.0;
+        windImpulse = 0.0;
+      });
+
+      document.getElementById("windBtn").addEventListener("click", () => {
+        windImpulse = 1.0;
+      });
+
+      document.getElementById("toggleBtn").addEventListener("click", () => {
+        targetDisperse = targetDisperse < 0.5 ? 1.0 : 0.0;
+      });
+
+      function frame(now) {
+        const dt = Math.min(0.05, (now - lastTime) * 0.001);
+        lastTime = now;
+        const t = (now - startTime) * 0.001;
+
+        // Yumuşak interpolasyonlar (akıcılık için)
+        smoothDisperse += (targetDisperse - smoothDisperse) * Math.min(1, dt * 2.6);
+        windImpulse *= Math.pow(0.22, dt);
+
+        smoothMouseX += (targetMouseX - smoothMouseX) * Math.min(1, dt * 10.0);
+        smoothMouseY += (targetMouseY - smoothMouseY) * Math.min(1, dt * 10.0);
+        smoothMouseAmt += ((mouseActive ? 1.0 : 0.0) - smoothMouseAmt) * Math.min(1, dt * 6.0);
+
+        gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+        gl.clear(gl.COLOR_BUFFER_BIT);
+
+        gl.uniform1f(uTime, t);
+        gl.uniform1f(uDpr, dpr);
+        gl.uniform1f(uDisperse, smoothDisperse);
+        gl.uniform1f(uWind, windImpulse);
+        gl.uniform2f(uMouse, smoothMouseX, smoothMouseY);
+        gl.uniform1f(uMouseAmt, smoothMouseAmt);
+
+        gl.drawArrays(gl.POINTS, 0, TOTAL);
+
+        // Parlama (bloom) katmanını aktar
+        glowCtx.clearRect(0, 0, glowCanvas.width, glowCanvas.height);
+        glowCtx.drawImage(glCanvas, 0, 0, glowCanvas.width, glowCanvas.height);
+
+        requestAnimationFrame(frame);
+      }
+
+      requestAnimationFrame(frame);
+    })();
+  </script>
+</body>
+</html>
